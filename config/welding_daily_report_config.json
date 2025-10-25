@@ -1,0 +1,273 @@
+{
+  "collector_name": "焊机日报数据采集器",
+  "collector_type": "welding_daily_report",
+  "description": "从焊云平台采集焊机设备的日报数据，包括焊接时长、消耗量等关键指标",
+  "version": "1.0.0",
+  "enabled": true,
+  "schedule": {
+    "type": "cron",
+    "expression": "0 1 * * *",
+    "description": "每天凌晨1点执行采集任务",
+    "timezone": "Asia/Shanghai"
+  },
+  "config": {
+    "auth_config": {
+      "username": "${WELDING_API_USERNAME}",
+      "password": "${WELDING_API_PASSWORD}",
+      "login_url": "http://welding-cloud.example.com/api/login",
+      "token_header": "app-token",
+      "token_cache_duration": 3600
+    },
+    "api_config": {
+      "base_url": "http://welding-cloud.example.com/api",
+      "daily_report_endpoint": "/getWeldRunDayInfo",
+      "device_list_endpoint": "/devices",
+      "request_method": "GET",
+      "response_format": "xml",
+      "encoding": "utf-8"
+    },
+    "collection_config": {
+      "collect_date": "yesterday",
+      "date_format": "YYYY-MM-DD",
+      "auto_date_calculation": true,
+      "date_offset_days": -1,
+      "include_weekends": true,
+      "include_holidays": true
+    },
+    "performance_config": {
+      "batch_size": 50,
+      "max_concurrent_requests": 5,
+      "request_interval": 0.5,
+      "timeout_seconds": 30,
+      "max_retries": 3,
+      "retry_delay": 2.0,
+      "exponential_backoff": true
+    },
+    "data_processing": {
+      "enable_data_validation": true,
+      "enable_data_cleaning": true,
+      "enable_quality_check": true,
+      "quality_threshold": 70,
+      "skip_invalid_records": false,
+      "log_validation_errors": true,
+      "log_quality_warnings": true
+    },
+    "storage_config": {
+      "target_table": "t_welding_daily_report",
+      "upsert_mode": true,
+      "conflict_resolution": "update",
+      "batch_insert_size": 100,
+      "enable_transaction": true,
+      "backup_failed_records": true
+    },
+    "monitoring": {
+      "enable_metrics": true,
+      "enable_alerts": true,
+      "success_rate_threshold": 0.95,
+      "max_processing_time_minutes": 30,
+      "alert_channels": ["email", "webhook"],
+      "log_level": "INFO"
+    }
+  },
+  "data_mapping": {
+    "field_mappings": {
+      "D01": {
+        "target_field": "prod_code",
+        "data_type": "string",
+        "required": true,
+        "validation": {
+          "pattern": "^[A-Z0-9]+$",
+          "max_length": 50
+        },
+        "transformation": "uppercase_trim"
+      },
+      "D02": {
+        "target_field": "team_name",
+        "data_type": "string",
+        "required": true,
+        "validation": {
+          "max_length": 100
+        },
+        "transformation": "trim"
+      },
+      "D03": {
+        "target_field": "shift_name",
+        "data_type": "string",
+        "required": false,
+        "validation": {
+          "allowed_values": ["白班", "夜班", "中班"]
+        },
+        "transformation": "trim"
+      },
+      "D04": {
+        "target_field": "report_date",
+        "data_type": "date",
+        "required": true,
+        "validation": {
+          "format": "YYYY-MM-DD",
+          "min_date": "2020-01-01",
+          "max_date": "today"
+        }
+      },
+      "D05": {
+        "target_field": "welding_duration_seconds",
+        "data_type": "decimal",
+        "required": true,
+        "validation": {
+          "min_value": 0,
+          "max_value": 86400
+        },
+        "transformation": "to_decimal"
+      },
+      "D06": {
+        "target_field": "power_on_duration_seconds",
+        "data_type": "decimal",
+        "required": true,
+        "validation": {
+          "min_value": 0,
+          "max_value": 86400
+        },
+        "transformation": "to_decimal"
+      },
+      "D07": {
+        "target_field": "wire_consumption_kg",
+        "data_type": "decimal",
+        "required": false,
+        "validation": {
+          "min_value": 0,
+          "max_value": 1000
+        },
+        "transformation": "to_decimal"
+      },
+      "D08": {
+        "target_field": "gas_consumption_l",
+        "data_type": "decimal",
+        "required": false,
+        "validation": {
+          "min_value": 0,
+          "max_value": 10000
+        },
+        "transformation": "to_decimal"
+      },
+      "D09": {
+        "target_field": "energy_consumption_kwh",
+        "data_type": "decimal",
+        "required": false,
+        "validation": {
+          "min_value": 0,
+          "max_value": 1000
+        },
+        "transformation": "to_decimal"
+      },
+      "Execution": {
+        "target_field": "raw_execution_code",
+        "data_type": "integer",
+        "required": false,
+        "validation": {
+          "min_value": 0,
+          "max_value": 10
+        },
+        "transformation": "to_integer"
+      }
+    }
+  },
+  "quality_rules": {
+    "duration_consistency": {
+      "description": "焊接时长不应超过开机时长",
+      "rule": "welding_duration_seconds <= power_on_duration_seconds",
+      "severity": "warning",
+      "flag": "DURATION_ANOMALY"
+    },
+    "consumption_reasonableness": {
+      "description": "消耗量应在合理范围内",
+      "rules": [
+        {
+          "field": "wire_consumption_kg",
+          "condition": "< 20",
+          "severity": "warning",
+          "flag": "HIGH_WIRE_CONSUMPTION"
+        },
+        {
+          "field": "gas_consumption_l",
+          "condition": "< 500",
+          "severity": "warning",
+          "flag": "HIGH_GAS_CONSUMPTION"
+        },
+        {
+          "field": "energy_consumption_kwh",
+          "condition": "< 50",
+          "severity": "warning",
+          "flag": "HIGH_ENERGY_CONSUMPTION"
+        }
+      ]
+    },
+    "data_completeness": {
+      "description": "数据完整性检查",
+      "required_fields": ["prod_code", "report_date", "welding_duration_seconds"],
+      "optional_fields_weight": {
+        "team_name": 10,
+        "shift_name": 5,
+        "wire_consumption_kg": 15,
+        "gas_consumption_l": 15,
+        "energy_consumption_kwh": 15
+      }
+    }
+  },
+  "error_handling": {
+    "network_errors": {
+      "max_retries": 3,
+      "retry_delay": 2.0,
+      "exponential_backoff": true,
+      "timeout_action": "skip_and_log"
+    },
+    "authentication_errors": {
+      "max_retries": 2,
+      "retry_delay": 5.0,
+      "failure_action": "abort_collection"
+    },
+    "data_errors": {
+      "invalid_data_action": "log_and_continue",
+      "missing_device_action": "log_and_skip",
+      "duplicate_data_action": "update_existing"
+    },
+    "system_errors": {
+      "database_error_action": "retry_with_backoff",
+      "memory_error_action": "reduce_batch_size",
+      "disk_space_error_action": "cleanup_and_retry"
+    }
+  },
+  "notifications": {
+    "success_notification": {
+      "enabled": true,
+      "channels": ["log"],
+      "include_statistics": true
+    },
+    "error_notification": {
+      "enabled": true,
+      "channels": ["log", "email"],
+      "include_error_details": true,
+      "escalation_threshold": 3
+    },
+    "warning_notification": {
+      "enabled": true,
+      "channels": ["log"],
+      "quality_threshold": 70,
+      "batch_warnings": true
+    }
+  },
+  "maintenance": {
+    "log_retention_days": 30,
+    "metrics_retention_days": 90,
+    "cleanup_schedule": "0 2 * * 0",
+    "health_check_interval": 300,
+    "performance_monitoring": true
+  },
+  "development": {
+    "debug_mode": false,
+    "dry_run_mode": false,
+    "sample_data_mode": false,
+    "log_api_requests": false,
+    "log_api_responses": false,
+    "performance_profiling": false
+  }
+}
